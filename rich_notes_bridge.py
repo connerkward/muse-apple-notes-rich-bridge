@@ -1176,7 +1176,7 @@ def process_export_request(item_path: Path, config: BridgeConfig) -> Dict[str, A
 # Request Processing Pipeline — export_all (thin trigger for notes-audit-export)
 # ----------------------------------------------------------------------
 EXPORT_ALL_MODES = ("inventory", "audit-only", "export-clean")  # never export-raw from a request
-EXPORT_ALL_TIMEOUT_S = 900
+EXPORT_ALL_TIMEOUT_S = 3 * 3600  # a full run with the local-model layer takes ~30 min on ~3k notes
 
 
 def _find_notes_audit_export() -> Optional[str]:
