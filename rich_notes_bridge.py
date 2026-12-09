@@ -1173,6 +1173,88 @@ def process_export_request(item_path: Path, config: BridgeConfig) -> Dict[str, A
 
 
 # ----------------------------------------------------------------------
+# Request Processing Pipeline — export_all (thin trigger for notes-audit-export)
+# ----------------------------------------------------------------------
+EXPORT_ALL_MODES = ("inventory", "audit-only", "export-clean")  # never export-raw from a request
+EXPORT_ALL_TIMEOUT_S = 900
+
+
+def _find_notes_audit_export() -> Optional[str]:
+    # launchd runs this watcher with a minimal PATH, so also look where uv/pipx install tools
+    found = shutil.which("notes-audit-export")
+    if found:
+        return found
+    for d in (Path.home() / ".local/bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
+        if (d / "notes-audit-export").exists():
+            return str(d / "notes-audit-export")
+    return None
+
+
+def process_export_all_request(item_path: Path, config: BridgeConfig) -> Dict[str, Any]:
+    """
+    Runs the standalone notes-audit-export CLI (the whole pipeline: inventory,
+    staging, secrets scan, redaction, self-scan, release) so the bridge and the
+    local tool can never drift apart. The bridge only passes the mode and its
+    own quarantine directory and reports the CLI's result. Raw (unscanned)
+    export and bulk HIGH-finding decisions are deliberately not reachable from
+    a request: those are Conner's calls at the terminal.
+    """
+    orig_name = item_path.name[:-len(".processing")] if item_path.name.endswith(".processing") else item_path.name
+    req_id = Path(orig_name).stem
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    result: Dict[str, Any] = {"id": req_id, "status": "error", "op": "export_all", "mode": None,
+                              "run_id": None, "run_status": None, "counts": {}, "release_dir": None,
+                              "report_file": None, "processed_at": now_iso, "error": None}
+
+    def _finish(error: Optional[str] = None) -> Dict[str, Any]:
+        result["error"] = error
+        if error:
+            logger.error(f"export_all {req_id} failed: {error}")
+        _write_result(config, req_id, result)
+        _archive_request(item_path, config.archive_dir / ("failed" if error else ""), req_id)
+        return result
+
+    try:
+        meta = json.loads(item_path.read_text(encoding="utf-8"))
+        req_id = result["id"] = meta.get("id") or req_id
+        mode = str(meta.get("mode") or "inventory")
+    except Exception as e:
+        return _finish(f"Failed to parse export_all request: {e}")
+    result["mode"] = mode
+    if mode not in EXPORT_ALL_MODES:
+        return _finish(f"mode {mode!r} not allowed; use one of {list(EXPORT_ALL_MODES)}")
+
+    exe = _find_notes_audit_export()
+    if not exe:
+        return _finish("notes-audit-export is not installed (uv tool install -e <repo>)")
+
+    quarantine = config.base_dir / "quarantine"
+    quarantine.mkdir(parents=True, exist_ok=True)
+    os.chmod(quarantine, 0o700)
+    args = [exe, "--json", "--quarantine", str(quarantine)]
+    args += ["inventory"] if mode == "inventory" else ["run", "--mode", mode]
+    logger.info(f"export_all {req_id}: running notes-audit-export ({mode})...")
+    try:
+        res = subprocess.run(args, capture_output=True, text=True, timeout=EXPORT_ALL_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return _finish(f"notes-audit-export timed out after {EXPORT_ALL_TIMEOUT_S}s")
+    try:
+        out = json.loads(res.stdout.strip().splitlines()[-1])
+    except Exception:
+        return _finish(f"notes-audit-export exit {res.returncode}: {res.stderr.strip()[-500:]}")
+
+    run_dir = Path(out["quarantine_dir"])
+    report = Path(out["release_dir"]) / "report.md" if out.get("release_dir") else run_dir / "report.md"
+    result.update(run_id=out["run_id"], run_status=out["status"], counts=out["counts"],
+                  release_dir=out.get("release_dir"), report_file=str(report) if report.exists() else None)
+    if out["status"] in ("inventory", "audited", "released"):
+        result["status"] = "success"
+        logger.info(f"export_all {req_id}: {out['status']} {out['counts']}")
+        return _finish()
+    return _finish(out.get("message") or f"run status {out['status']}")
+
+
+# ----------------------------------------------------------------------
 # Request Processing Pipeline
 # ----------------------------------------------------------------------
 def process_request(item_path: Path, config: BridgeConfig, dedup: DedupManager) -> Dict[str, Any]:
@@ -1188,6 +1270,8 @@ def process_request(item_path: Path, config: BridgeConfig, dedup: DedupManager) 
     op = _detect_op(item_path, orig_name)
     if op == "export":
         return process_export_request(item_path, config)
+    if op == "export_all":
+        return process_export_all_request(item_path, config)
     if op != "create":
         logger.error(f"Request {req_id} has unrecognized op {op!r} — refusing to guess, erroring cleanly")
         error_result = {

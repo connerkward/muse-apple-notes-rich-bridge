@@ -159,6 +159,10 @@ Write `~/.rich-notes-bridge/inbox/<request_id>.json` with `"op": "export"` inste
 
 The bridge writes the note's full plaintext and HTML to `outbox/<id>.body.txt` and `outbox/<id>.body.html` (no size cap — read them via file transfer, not the connector's own Notes read path), plus a `outbox/<id>.json` receipt. If `note_id` is `null`, the note is looked up by exact `title` instead — zero matches or more than one match both error out rather than guessing (an ambiguous match lists every candidate note ID in the receipt's `candidates` field). **Export is strictly read-only** (never creates, modifies, or deletes a note) and is **never blocked by the create-dedup mechanism** — re-dropping the same export `id` always re-reads the note fresh, since it may have been edited since the last export. Full schema and error cases: [`PROTOCOL.md`](PROTOCOL.md).
 
+### Exporting Everything (Through a Secrets Gate)
+
+`{"id": "…", "op": "export_all", "mode": "inventory" | "audit-only" | "export-clean"}` runs the standalone [`notes-audit-export`](https://github.com/connerkward/notes-audit-export) CLI over the whole corpus. It audits for passwords, keys, tokens, seed phrases, card and bank numbers and the like. HIGH findings hold their note back; MEDIUM findings are redacted. It re-scans the finished output and only then releases Markdown to `~/NotesExport/<run-id>/`. Install the CLI first (`uv tool install -e <repo>`). The bridge's Python needs Full Disk Access to read the Notes database. See [`PROTOCOL.md` §7](PROTOCOL.md#7-export-all-protocol-whole-corpus-export-through-a-secrets-gate).
+
 ---
 
 ## CLI Reference

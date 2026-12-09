@@ -297,3 +297,38 @@ The `candidates` field is **only present** on this specific error (ambiguous tit
 ### Re-Export Semantics (Not Dedup-Blocked)
 
 **Export requests are never checked against the create-dedup cache, and never recorded into it.** Dropping the same export `id` a second time always re-reads the note fresh and overwrites `<id>.body.txt` / `<id>.body.html` / `<id>.json` with current content — correct, since the note may have been edited in Notes.app since the last export. This is the one place this bridge's two request kinds behave differently: **create** requests are idempotent-by-design (same `id` or content hash → `"status": "duplicate"`, no new note); **export** requests are intentionally **not** idempotent in that sense — same `id` → always a fresh read. Create-op dedup semantics are completely unchanged by any of this.
+
+---
+
+## 7. Export-All Protocol (Whole-Corpus Export Through a Secrets Gate)
+
+`export_all` exports every eligible note as a Markdown corpus, after an offline secrets audit. The bridge is only a thin trigger: it runs the standalone [`notes-audit-export`](https://github.com/connerkward/notes-audit-export) CLI, which owns the whole pipeline (inventory, staging, scan, redaction, self-scan of the finished output, release). That way the bridge and the local tool cannot drift apart.
+
+```json
+{ "id": "export-all-20261209", "op": "export_all", "mode": "inventory" }
+```
+
+| `mode` | Effect |
+|---|---|
+| `inventory` (default) | Dry run. A manifest of counts, folders, sizes and note ids. No bodies. |
+| `audit-only` | Full scan. A masked report is written to quarantine. Nothing is released. |
+| `export-clean` | Redact, re-scan the finished output, and release to `~/NotesExport/<run-id>/`. Any hit in the re-scan means nothing is released. |
+
+Requests can never ask for raw (unscanned) export or for bulk decisions on HIGH findings. Any other `mode` gets a clean `"status": "error"`. Locked notes, Recently Deleted and (by default) shared notes are never exported.
+
+Receipt (`outbox/<id>.json`):
+
+```json
+{
+  "id": "export-all-20261209", "status": "success", "op": "export_all", "mode": "export-clean",
+  "run_id": "2026-12-09T17-02-21Z", "run_status": "released",
+  "counts": {"eligible": 2908, "findings": 80, "release": 2893, "held": 15, "excluded": 0},
+  "release_dir": "/Users/<you>/NotesExport/2026-12-09T17-02-21Z",
+  "report_file": "/Users/<you>/NotesExport/2026-12-09T17-02-21Z/report.md",
+  "processed_at": "…", "error": null
+}
+```
+
+Consumers may only read from `release_dir`, never from `~/.rich-notes-bridge/quarantine/`. `run_status: "blocked"` comes back as `"status": "error"`: the self-scan found something and nothing was released.
+
+**Permission:** the CLI reads `NoteStore.sqlite` (a read-only snapshot), which needs Full Disk Access for the process that launched it. Without it the receipt carries `ABORT (notes store): macOS denied read access…`.
