@@ -325,9 +325,12 @@ Receipt (`outbox/<id>.json`):
   "counts": {"eligible": 2908, "findings": 80, "release": 2893, "held": 15, "excluded": 0},
   "release_dir": "/Users/<you>/NotesExport/2026-12-09T17-02-21Z",
   "report_file": "/Users/<you>/NotesExport/2026-12-09T17-02-21Z/report.md",
+  "notice": "Attachments (images, PDFs, scans, drawings, files) are NOT exported and NOT scanned: …",
   "processed_at": "…", "error": null
 }
 ```
+
+**`notice` is mandatory reading for the consumer.** The export is text only: attachments appear as `[attachment: name]` placeholders and are neither exported nor scanned (no OCR, no QR decoding). An agent that ingests the corpus must not assume it saw the content of images or PDFs. The same notice is in `manifest.json` and at the top of `report.md`.
 
 Consumers may only read from `release_dir`, never from `~/.rich-notes-bridge/quarantine/`. `run_status: "blocked"` comes back as `"status": "error"`: the self-scan found something and nothing was released.
 

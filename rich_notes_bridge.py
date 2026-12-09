@@ -1204,7 +1204,7 @@ def process_export_all_request(item_path: Path, config: BridgeConfig) -> Dict[st
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     result: Dict[str, Any] = {"id": req_id, "status": "error", "op": "export_all", "mode": None,
                               "run_id": None, "run_status": None, "counts": {}, "release_dir": None,
-                              "report_file": None, "processed_at": now_iso, "error": None}
+                              "report_file": None, "notice": None, "processed_at": now_iso, "error": None}
 
     def _finish(error: Optional[str] = None) -> Dict[str, Any]:
         result["error"] = error
@@ -1246,7 +1246,8 @@ def process_export_all_request(item_path: Path, config: BridgeConfig) -> Dict[st
     run_dir = Path(out["quarantine_dir"])
     report = Path(out["release_dir"]) / "report.md" if out.get("release_dir") else run_dir / "report.md"
     result.update(run_id=out["run_id"], run_status=out["status"], counts=out["counts"],
-                  release_dir=out.get("release_dir"), report_file=str(report) if report.exists() else None)
+                  release_dir=out.get("release_dir"), report_file=str(report) if report.exists() else None,
+                  notice=out.get("notice"))
     if out["status"] in ("inventory", "audited", "released"):
         result["status"] = "success"
         logger.info(f"export_all {req_id}: {out['status']} {out['counts']}")
